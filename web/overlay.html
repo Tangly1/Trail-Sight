@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <style>
+    body { margin: 0; background: transparent; overflow: hidden; touch-action: none; font-family: sans-serif; }
+    #radarWrap{position:fixed;inset:0;border-radius:50%;overflow:hidden;background:rgba(15,18,26,.72);border:2px solid rgba(56,189,248,.55);box-sizing:border-box}
+    body.expanded #radarWrap{border-radius:50%;background:rgba(15,18,26,.90)}
+    canvas{display:block;width:100%;height:100%}
+    .cmp{position:fixed;font:bold 9px sans-serif;color:rgba(226,232,240,.85);pointer-events:none;text-shadow:0 1px 2px #000;z-index:20}
+    body.expanded .cmp{display:none}
+    #cN{top:4px;left:50%;transform:translateX(-50%);color:#f87171}
+    #cS{bottom:18px;left:50%;transform:translateX(-50%)}
+    #cW{left:6px;top:50%;transform:translateY(-50%)}
+    #cE{right:6px;top:50%;transform:translateY(-50%)}
+    #liveCoord{position:fixed;bottom:52px;left:50%;transform:translateX(-50%);font:8px monospace;color:#e2e8f0;background:rgba(15,23,42,.78);padding:1px 4px;border-radius:4px;pointer-events:none;white-space:nowrap;z-index:21}
+    #cS{bottom:4px!important}
+    #topControls { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); display: flex; gap: 3px; z-index: 22; }
+    body.expanded #topControls { top: 14px; left: 50%; transform: translateX(-50%); }
+    #controls { position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%); display: flex; gap: 2px; z-index: 22; }
+    body.expanded #controls { bottom: 18px; left: 50%; transform: translateX(-50%); }
+    button {
+      height: 21px; min-width: 21px; border-radius: 5px; border: 1px solid rgba(148,163,184,0.45);
+      background: rgba(20,22,28,0.88); color: #fff; font-weight: bold; font-size: 9px;
+      padding: 0 4px;
+    }
+    button.on { background: #d97706; border-color: #f59e0b; }
+  </style>
+</head>
+<body>
+  <div id="radarWrap"><canvas id="map"></canvas></div><div id="cN" class="cmp">N</div><div id="cS" class="cmp">S</div><div id="cW" class="cmp">W</div><div id="cE" class="cmp">E</div><div id="liveCoord"></div>
+  <div id="topControls">
+    <button id="dragBtn" style="background:rgba(51,65,85,.9)">DRAG</button>
+    <button id="dimBtn">OW</button>
+    <button id="liqBtn" style="display:none">LIQ</button>
+    <button id="tagBtn" style="display:none">TAG</button>
+    <button id="afkBtn" style="display:none">AFK</button><button id="trnBtn" onclick="cycleTrn()" style="background:#2563eb;color:#fff;border:none;border-radius:4px;padding:2px 6px;font-size:10px;font-weight:600">SCAN</button>
+    <button id="minBtn" onclick="window.Bridge&&Bridge.toggleMin()">_</button>
+    <button id="expBtn" onclick="window.Bridge&&Bridge.toggleExp()">⤢</button>
+  </div>
+  <div id="controls">
+    <button id="clr">CLR</button>
+    <button id="ctr">CTR</button>
+    <button id="zout">-</button>
+    <button id="zin">+</button>
+  </div>
+  <script>
+    const canvas = document.getElementById('map');
+    const ctx = canvas.getContext('2d');
+    const chunks = new Map();
+    const dimLabels = { 0: 'OW', 1: 'NE', 2: 'END' };
+    let player = { x: 0, z: 0, yaw: 0 };
+    let cam = { cx: 0, cz: 0 };
+    let follow = true, currentDim = 0, manualDim = null, afk = false, dirty = true, trailDirty = true, trailCache = new Set(), lastTrailMs = 0, scale = 4, ws = null;
+
+    document.getElementById('zin').onclick = () => { scale = Math.min(24, scale * 1.4); dirty = true; };
+    document.getElementById('zout').onclick = () => { scale = Math.max(0.5, scale / 1.4); dirty = true; };
+    document.getElementById('ctr').onclick = () => { follow = true; manualDim = null; document.getElementById('dimBtn').textContent = dimLabels[currentDim] || 'OW'; dirty = true; };
+    document.getElementById('clr').onclick = () => { chunks.clear(); dirty = true; };
+    document.getElementById('dimBtn').onclick = () => {
+      const active = manualDim !== null ? manualDim : currentDim;
+      manualDim = (active + 1) % 3;
+      document.getElementById('dimBtn').textContent = dimLabels[manualDim];
+      dirty = true;
+    };
+    document.getElementById('liqBtn').onclick = () => { if (ws && ws.readyState === 1) ws.send('liq'); };
+    document.getElementById('tagBtn').onclick = () => { if (ws && ws.readyState === 1) ws.send('tag'); };
+    document.getElementById('afkBtn').onclick = () => {
+      afk = !afk;
+      document.getElementById('afkBtn').classList.toggle('on', afk);
+      if (ws && ws.readyState === 1) ws.send(afk ? 'afk_on' : 'afk_off');
+    };
+
+    let dragging = false, lx = 0, ly = 0, moved = 0;
+    canvas.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 1) { dragging = true; moved = 0; lx = e.touches[0].clientX; ly = e.touches[0].clientY; }
+    });
+    canvas.addEventListener('touchmove', (e) => {
+      if (!dragging || e.touches.length !== 1) return;
+      const dx = e.touches[0].clientX - lx, dy = e.touches[0].clientY - ly;
+      moved += Math.hypot(dx, dy);
+      if (moved > 8) follow = false;
+      if (!follow) { cam.cx -= dx / scale; cam.cz -= dy / scale; dirty = true; }
+      lx = e.touches[0].clientX; ly = e.touches[0].clientY;
+    });
+    canvas.addEventListener('touchend', () => {
+      if (dragging && moved < 8) {
+        const cx = Math.floor(cam.cx + (lx - canvas.width / 2) / scale);
+        const cz = Math.floor(cam.cz + (ly - canvas.height / 2) / scale);
+        const bx = cx * 16 + 8, bz = cz * 16 + 8;
+        const d = manualDim !== null ? manualDim : currentDim;
+        let box = document.getElementById('ovCoord');
+        if (!box) {
+          box = document.createElement('div');
+          box.id = 'ovCoord';
+          box.style.cssText = 'position:fixed;bottom:28px;left:6px;background:rgba(15,23,42,0.92);border:1px solid #38bdf8;border-radius:6px;padding:4px 7px;font:10px monospace;color:#e2e8f0;z-index:30;line-height:1.35';
+          box.onclick = () => { box.style.display = 'none'; };
+          document.body.appendChild(box);
+        }
+        box.style.display = 'block';
+        if (d === 2) {
+          box.innerHTML = `END: X ${bx} Z ${bz}`;
+        } else {
+          const owX = d === 1 ? bx * 8 : bx, owZ = d === 1 ? bz * 8 : bz;
+          const neX = d === 1 ? bx : Math.round(bx / 8), neZ = d === 1 ? bz : Math.round(bz / 8);
+          box.innerHTML = `OW: X ${owX} Z ${owZ}<br>NE: X ${neX.toLocaleString()} Z ${neZ.toLocaleString()}`;
+        }
+      }
+      dragging = false;
+    });
+
+    function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; dirty = true; }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function connectWS() {
+      ws = new WebSocket('ws://127.0.0.1:8080');
+      ws.onmessage = (e) => {
+        const msg = JSON.parse(e.data);
+        if (msg.type === 'init') {
+          for (const c of msg.chunks) chunks.set(`${c.dim}:${c.cx},${c.cz}`, c); trailDirty = true;
+          if (msg.afk !== undefined) { afk = msg.afk; document.getElementById('afkBtn').classList.toggle('on', afk); }
+          dirty = true;
+        } else if (msg.type === 'chunk') {
+          chunks.set(`${msg.data.dim}:${msg.data.cx},${msg.data.cz}`, msg.data); trailDirty = true; dirty = true;
+        } else if (msg.type === 'clear') {
+          chunks.clear(); dirty = true;
+        } else if (msg.type === 'player') {
+          player.x = msg.x; player.z = msg.z; if (msg.yaw !== undefined) player.yaw = msg.yaw; dirty = true;
+        } else if (msg.type === 'dim') {
+          currentDim = msg.dim;
+          if (manualDim === null) document.getElementById('dimBtn').textContent = dimLabels[currentDim] || 'OW';
+          dirty = true;
+        } else if (msg.type === 'liq') {
+          document.getElementById('liqBtn').classList.toggle('on', msg.enabled);
+        } else if (msg.type === 'tag') {
+          document.getElementById('tagBtn').classList.toggle('on', msg.enabled);
+        } else if (msg.type === 'afk') {
+          afk = msg.enabled; document.getElementById('afkBtn').classList.toggle('on', afk);
+        }
+      };
+      ws.onclose = () => setTimeout(connectWS, 1000);
+      ws.onerror = () => ws.close();
+    }
+    connectWS();
+
+    setInterval(() => {
+      if (!dirty) return;
+      dirty = false;
+      const drawDim = manualDim !== null ? manualDim : currentDim;
+      if (follow) { cam.cx = player.x / 16; cam.cz = player.z / 16; }
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const hw = canvas.width / 2, hh = canvas.height / 2;
+      const sz = Math.max(1.5, scale - 0.4);
+      for (const pass of ['new_bleed', 'new', 'other']) {
+        for (const c of chunks.values()) {
+          if (c.dim !== drawDim) continue;
+          if (pass === 'new_bleed' && c.status !== 'new_bleed') continue;
+          if (pass === 'new' && c.status !== 'new') continue;
+          if (pass === 'other' && (c.status === 'new' || c.status === 'new_bleed')) continue;
+          const sx = hw + (c.cx - cam.cx) * scale, sy = hh + (c.cz - cam.cz) * scale;
+          if (sx < -sz || sy < -sz || sx > canvas.width || sy > canvas.height) continue;
+          ctx.fillStyle = c.status === 'stash' ? 'rgba(255,215,0,0.95)' :
+                          c.status === 'portal' ? 'rgba(0,229,255,0.95)' :
+                          c.status === 'highway' ? 'rgba(186,104,200,0.9)' :
+                          c.status === 'ancient' ? 'rgba(56,189,248,0.95)' :
+                          c.status === 'ai_trail' ? 'rgba(236,72,153,0.92)' :
+                          c.status === 'explored' ? 'rgba(71,85,105,0.4)' :
+                          c.status === 'new' ? 'rgba(244,67,54,0.42)' : 'rgba(16,185,129,0.52)';
+          ctx.fillRect(sx, sy, sz, sz);
+        }
+      }
+      if (drawDim === currentDim) {
+        const px = hw + (player.x / 16 - cam.cx) * scale;
+        const pz = hh + (player.z / 16 - cam.cz) * scale;
+        const rad = (player.yaw + 90) * Math.PI / 180;
+        ctx.save(); ctx.translate(px, pz); ctx.rotate(rad);
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.moveTo(6, 0); ctx.lineTo(-4, -4); ctx.lineTo(-2, 0); ctx.lineTo(-4, 4); ctx.closePath(); ctx.fill();
+        ctx.restore();
+      }
+    }, 200);
+  let trnMode=0;function cycleTrn(){trnMode=trnMode===0?1:(trnMode===1?-1:0);if(window.Bridge&&Bridge.setAITrainMode)Bridge.setAITrainMode(trnMode);const b=document.getElementById("trnBtn");if(b){b.textContent=trnMode===0?"SCAN":(trnMode===1?"TRAIL":"OFF");b.style.background=trnMode===0?"#2563eb":(trnMode===1?"#ec4899":"#334155");}}
+setInterval(()=>{if(window.Bridge&&Bridge.getAIStats){try{const st=JSON.parse(Bridge.getAIStats());let el=document.getElementById("aiStat");if(!el){el=document.createElement("div");el.id="aiStat";el.style.cssText="position:fixed;top:42px;left:50%;transform:translateX(-50%);font-size:8px;color:#cbd5e1;background:rgba(15,23,42,0.72);padding:1px 4px;border-radius:4px;pointer-events:none;white-space:nowrap;z-index:21";document.body.appendChild(el);}el.textContent=st.mode===-1?"FILL: OFF":`${st.mode===1?"TRAIL":"SCAN"}: ${st.pos} | ${st.oldDt}/${st.newDt}ms`;}catch(e){}}},2000);
+  window.setExpanded=ex=>{document.body.classList.toggle('expanded',!!ex);setTimeout(resize,60);};
+  setInterval(()=>{const lc=document.getElementById('liveCoord');if(!lc)return;const bx=Math.round(player.x),bz=Math.round(player.z);if(currentDim===2){lc.textContent=`END ${bx},${bz}`;return;}const ox=currentDim===1?bx*8:bx,oz=currentDim===1?bz*8:bz,nx=currentDim===1?bx:Math.round(bx/8),nz=currentDim===1?bz:Math.round(bz/8);lc.textContent=`OW ${ox},${oz} | NE ${nx},${nz}`;},500);
+  (function(){const db=document.getElementById('dragBtn');if(!db)return;let dx0=0,dy0=0;db.addEventListener('touchstart',e=>{if(e.touches.length===1){dx0=e.touches[0].clientX;dy0=e.touches[0].clientY;e.stopPropagation();}});db.addEventListener('touchmove',e=>{if(e.touches.length===1){const nx=e.touches[0].clientX,ny=e.touches[0].clientY;if(window.Bridge&&Bridge.dragBy)Bridge.dragBy(nx-dx0,ny-dy0);dx0=nx;dy0=ny;e.stopPropagation();e.preventDefault();}});})();
+</script>
+</body>
+</html>

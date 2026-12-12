@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <style>
+    body { margin: 0; background: #0f1117; color: #e6edf3; font-family: sans-serif; overflow: hidden; touch-action: none; }
+    #topbar {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 10;
+      background: rgba(18, 21, 30, 0.92); padding: 10px 10px;
+      display: flex; gap: 5px; align-items: center; border-bottom: 1px solid #262b38;
+    }
+    .tab { padding: 6px 8px; border-radius: 6px; border: 1px solid #30363d; background: #161b22; color: #8b949e; font-weight: 600; font-size: 12px; }
+    .tab.active { background: #238636; color: #fff; border-color: #2ea043; }
+    #linkBtn { padding: 6px 8px; border-radius: 6px; border: 1px solid #30363d; background: #161b22; color: #8b949e; font-weight: 600; font-size: 12px; }
+    #linkBtn.on { background: #9e6a03; color: #fff; border-color: #d29922; }
+    #hitsBtn { padding: 6px 8px; border-radius: 6px; border: 1px solid #d97706; background: #2d2009; color: #fbbf24; font-weight: 600; font-size: 12px; }
+    #stats { margin-left: auto; font-size: 11px; color: #8b949e; font-family: monospace; text-align: right; }
+    #hitsDrawer {
+      position: fixed; top: 52px; left: 10px; right: 10px; max-height: 55vh; overflow-y: auto; z-index: 15;
+      display: none; background: rgba(22, 27, 34, 0.96); border: 1px solid #30363d; border-radius: 10px; padding: 10px;
+    }
+    .hitRow { padding: 8px; border-bottom: 1px solid #262b38; font-family: monospace; font-size: 12px; }
+    .hotspot { color: #ffd700; }
+    #coordBox {
+      position: fixed; bottom: 18px; left: 14px; z-index: 10; display: none;
+      background: rgba(22, 27, 34, 0.95); border: 1px solid #58a6ff; border-radius: 10px;
+      padding: 8px 10px; font-family: monospace; font-size: 12px; color: #e6edf3;
+    }
+    .cbtn { margin-top: 6px; margin-right: 6px; padding: 4px 8px; border-radius: 5px; border: 1px solid #30363d; background: #21262d; color: #fff; font-size: 11px; }
+    #zoom { position: fixed; bottom: 18px; right: 14px; display: flex; gap: 6px; }
+    .zbtn { width: 42px; height: 42px; border-radius: 10px; border: 1px solid #30363d; background: rgba(22, 27, 34, 0.92); color: #fff; font-size: 18px; font-weight: bold; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+  </style>
+</head>
+<body>
+  <div id="topbar">
+    <button class="tab active" data-dim="0">OW</button>
+    <button class="tab" data-dim="1">NE</button>
+    <button class="tab" data-dim="2">END</button>
+    <button id="linkBtn">8x</button>
+    <button id="hitsBtn">HITS</button><button id="editBtn" style="padding:6px 8px;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#e6edf3;font-weight:600;font-size:12px">EDIT</button>
+    <span id="stats">0 chunks</span>
+  </div>
+  <div id="editBar" style="display:none;position:fixed;top:52px;left:10px;z-index:20;background:rgba(22,27,34,0.95);border:1px solid #ef4444;border-radius:8px;padding:6px;gap:6px;align-items:center"><button id="actExp" class="cbtn" style="margin:0;background:#334155">X Explored</button><button id="actClr" class="cbtn" style="margin:0">Clear FP</button><button id="radBtn" class="cbtn" style="margin:0;background:#1d4ed8">5x5</button></div><div id="hitsDrawer"></div>
+  <div id="coordBox"></div>
+  <canvas id="map"></canvas>
+  <div id="zoom">
+    <button class="zbtn" id="fit">ALL</button>
+    <button class="zbtn" id="ctr">⌖</button>
+    <button class="zbtn" id="zout">-</button>
+    <button class="zbtn" id="zin">+</button>
+  </div>
+  <script>
+    const canvas = document.getElementById('map');
+    const ctx = canvas.getContext('2d');
+    const chunks = new Map();
+    const borders = { 0: 8000000, 1: 500000, 2: 8000000 };
+    const dimNames = { 0: 'OW', 1: 'NE', 2: 'END' };
+    let hits = [], waypoints = [], player = { x: 0, z: 0, yaw: 0, live: false, dim: 0 };
+    let currentDim = 0, cam = { cx: 0, cz: 0 }, scale = 4, dirty = true, selected = null, link8x = false;
+
+    function updateStats() {
+      let n = 0;
+      for (const c of chunks.values()) if (c.dim === currentDim) n++;
+      document.getElementById('stats').innerHTML = `${n} chunks<br>${Math.round(cam.cx*16)}, ${Math.round(cam.cz*16)}`;
+    }
+    function setDim(d) {
+      currentDim = d;
+      document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', parseInt(b.dataset.dim, 10) === d));
+    }
+    function centerOnDim() {
+      if (player.live && player.dim === currentDim) {
+        cam.cx = player.x / 16; cam.cz = player.z / 16; updateStats(); dirty = true; return;
+      }
+      let sx = 0, sz = 0, n = 0;
+      for (const c of chunks.values()) if (c.dim === currentDim) { sx += c.cx; sz += c.cz; n++; }
+      if (n > 0) { cam.cx = sx / n; cam.cz = sz / n; } else { cam.cx = 0; cam.cz = 0; }
+      updateStats(); dirty = true;
+    }
+
+    function computeHotspots() {
+      const poi = [];
+      for (const c of chunks.values()) {
+        if (c.status === 'stash' || c.status === 'portal' || c.status === 'highway') poi.push(c);
+      }
+      const visited = new Set(), clusters = [];
+      for (const c of poi) {
+        const k = `${c.dim}:${c.cx},${c.cz}`;
+        if (visited.has(k)) continue;
+        const q = [c], grp = [];
+        visited.add(k);
+        while (q.length) {
+          const cur = q.pop(); grp.push(cur);
+          for (const o of poi) {
+            const ok = `${o.dim}:${o.cx},${o.cz}`;
+            if (!visited.has(ok) && o.dim === cur.dim && Math.abs(o.cx - cur.cx) <= 4 && Math.abs(o.cz - cur.cz) <= 4) {
+              visited.add(ok); q.push(o);
+            }
+          }
+        }
+        let sx = 0, sz = 0;
+        for (const g of grp) { sx += g.cx; sz += g.cz; }
+        clusters.push({ dim: c.dim, count: grp.length, x: Math.round((sx / grp.length) * 16 + 8), z: Math.round((sz / grp.length) * 16 + 8) });
+      }
+      clusters.sort((a, b) => b.count - a.count);
+      return clusters.slice(0, 15);
+    }
+
+    function renderHits() {
+      const box = document.getElementById('hitsDrawer');
+      const hotspots = computeHotspots();
+      let html = hotspots.map((hs, idx) =>
+        `<div class="hitRow hotspot" data-type="hs" data-i="${idx}">HOTSPOT: ${hs.count} POI chunks (${dimNames[hs.dim]}) — X:${hs.x}, Z:${hs.z}</div>`
+      ).join('');
+      html += hits.slice().reverse().map((h, idx) =>
+        `<div class="hitRow" data-type="hit" data-i="${hits.length - 1 - idx}">[${h.time}] <b>${h.label}</b> (${dimNames[h.dim]}) — X:${h.x}, Z:${h.z}</div>`
+      ).join('');
+      box.innerHTML = html || '<div class="hitRow">No hotspots or AFK hits recorded yet.</div>';
+      box.querySelectorAll('.hitRow').forEach(row => {
+        row.onclick = () => {
+          const item = row.dataset.type === 'hs' ? hotspots[parseInt(row.dataset.i, 10)] : hits[parseInt(row.dataset.i, 10)];
+          if (!item) return;
+          setDim(item.dim); cam.cx = item.x / 16; cam.cz = item.z / 16; scale = 6;
+          box.style.display = 'none'; updateStats(); dirty = true;
+        };
+      });
+    }
+
+    window.loadAll = (cList, hList, wList) => {
+      for (const c of cList) chunks.set(`${c.dim}:${c.cx},${c.cz}`, c);
+      hits = hList || []; waypoints = wList || [];
+      renderHits(); centerOnDim();
+    };
+
+    function connectLiveWS() {
+      try {
+        const ws = new WebSocket('ws://127.0.0.1:8080');
+        ws.onmessage = (e) => {
+          const msg = JSON.parse(e.data);
+          if (msg.type === 'chunk') { chunks.set(`${msg.data.dim}:${msg.data.cx},${msg.data.cz}`, msg.data); dirty = true; }
+          else if (msg.type === 'player') { player.x = msg.x; player.z = msg.z; player.yaw = msg.yaw || 0; player.live = true; dirty = true; }
+          else if (msg.type === 'dim') { player.dim = msg.dim; dirty = true; }
+        };
+        ws.onclose = () => setTimeout(connectLiveWS, 2000);
+        ws.onerror = () => ws.close();
+      } catch (_) {}
+    }
+    connectLiveWS();
+
+    document.getElementById('linkBtn').onclick = () => {
+      link8x = !link8x;
+      document.getElementById('linkBtn').classList.toggle('on', link8x);
+      dirty = true;
+    };
+    let editMode=false,editAction="explored",editRad=2;document.getElementById("editBtn").onclick=()=>{editMode=!editMode;document.getElementById("editBtn").style.background=editMode?"#dc2626":"#161b22";document.getElementById("editBar").style.display=editMode?"flex":"none";};document.getElementById("actExp").onclick=()=>{editAction="explored";document.getElementById("actExp").style.background="#334155";document.getElementById("actClr").style.background="#21262d";};document.getElementById("actClr").onclick=()=>{editAction="clear_fp";document.getElementById("actClr").style.background="#334155";document.getElementById("actExp").style.background="#21262d";};document.getElementById("radBtn").onclick=()=>{editRad=editRad===2?0:2;document.getElementById("radBtn").textContent=editRad===2?"5x5":"1x1";};document.getElementById('hitsBtn').onclick = () => {
+      renderHits();
+      const d = document.getElementById('hitsDrawer');
+      d.style.display = d.style.display === 'block' ? 'none' : 'block';
+    };
+    document.querySelectorAll('.tab').forEach(btn => {
+      btn.onclick = () => { setDim(parseInt(btn.dataset.dim, 10)); centerOnDim(); };
+    });
+    document.getElementById('zin').onclick = () => { scale = Math.min(32, scale * 1.8); dirty = true; };
+    document.getElementById('zout').onclick = () => { scale = Math.max(0.00015, scale / 1.8); dirty = true; };
+    document.getElementById('ctr').onclick = centerOnDim;
+    document.getElementById('fit').onclick = () => {
+      scale = (Math.min(canvas.width, canvas.height) * 0.85) / ((borders[currentDim] / 16) * 2);
+      cam.cx = 0; cam.cz = 0; updateStats(); dirty = true;
+    };
+
+    let dragging = false, lx = 0, ly = 0, moved = 0, pinchDist = 0;
+    canvas.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 1) { dragging = true; moved = 0; lx = e.touches[0].clientX; ly = e.touches[0].clientY; }
+      else if (e.touches.length === 2) { dragging = false; pinchDist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY); }
+    });
+    canvas.addEventListener('touchmove', (e) => {
+      if (e.touches.length === 1 && dragging) {
+        const dx = e.touches[0].clientX - lx, dy = e.touches[0].clientY - ly;
+        moved += Math.hypot(dx, dy);
+        cam.cx -= dx / scale; cam.cz -= dy / scale;
+        lx = e.touches[0].clientX; ly = e.touches[0].clientY;
+        updateStats(); dirty = true;
+      } else if (e.touches.length === 2 && pinchDist > 0) {
+        const nd = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+        scale = Math.max(0.00015, Math.min(32, scale * (nd / pinchDist)));
+        pinchDist = nd; dirty = true;
+      }
+    });
+    canvas.addEventListener('touchend', () => {
+      if (dragging && moved < 10) {
+        const cx = Math.floor(cam.cx + (lx - canvas.width / 2) / scale);
+        const cz = Math.floor(cam.cz + (ly - canvas.height / 2) / scale);
+        const bx = cx * 16 + 8, bz = cz * 16 + 8;
+        const c = chunks.get(`${currentDim}:${cx},${cz}`);
+        selected = { cx, cz };
+        const box = document.getElementById('coordBox');
+        box.style.display = 'block';
+        box.innerHTML = `<b>X: ${bx}, Z: ${bz}</b><br>Chunk: ${cx}, ${cz} (${c ? c.status.toUpperCase() : 'UNEXPLORED'})<br>` +
+          `<button class="cbtn" id="copyBtn">Copy</button><button class="cbtn" id="pinBtn">+ Pin</button>`;
+        if(editMode){if(window.Android)Android.editChunks(curDim,cx,cz,editRad,editAction);for(const ch of poi){if(ch.dim===curDim&&Math.abs(ch.cx-cx)<=editRad&&Math.abs(ch.cz-cz)<=editRad){if(editAction==="explored")ch.status="explored";else if(ch.status!=="explored"&&ch.status!=="old")ch.status="old";}}dirty=true;return;}document.getElementById('copyBtn').onclick = () => { if (window.Android) window.Android.copyText(`${bx} ${bz}`); };
+        document.getElementById('pinBtn').onclick = () => {
+          const name = prompt('Waypoint name:', 'Base / Trail');
+          if (name && window.Android) { waypoints = JSON.parse(window.Android.saveWaypoint(currentDim, bx, bz, name)); dirty = true; }
+        };
+        dirty = true;
+      }
+      dragging = false; pinchDist = 0;
+    });
+    function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; dirty = true; }
+    window.addEventListener('resize', resize);
+    resize();
+
+    setInterval(() => {
+      if (!dirty) return;
+      dirty = false;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const hw = canvas.width / 2, hh = canvas.height / 2;
+      const bChunks = borders[currentDim] / 16;
+      ctx.strokeStyle = 'rgba(88, 166, 255, 0.5)'; ctx.lineWidth = 1.5;
+      ctx.strokeRect(hw + (-bChunks - cam.cx) * scale, hh + (-bChunks - cam.cz) * scale, (bChunks * 2) * scale, (bChunks * 2) * scale);
+
+      const sz = scale < 1 ? 2 : Math.max(1.5, scale - 0.4);
+      for (const pass of ['new_bleed', 'new', 'other']) {
+        for (const c of chunks.values()) {
+          if (c.dim !== currentDim) continue;
+          if (pass === 'new_bleed' && c.status !== 'new_bleed') continue;
+          if (pass === 'new' && c.status !== 'new') continue;
+          if (pass === 'other' && (c.status === 'new' || c.status === 'new_bleed')) continue;
+          const sx = hw + (c.cx - cam.cx) * scale, sy = hh + (c.cz - cam.cz) * scale;
+          if (sx < -sz || sy < -sz || sx > canvas.width || sy > canvas.height) continue;
+          ctx.fillStyle = c.status === 'stash' ? 'rgba(255,215,0,0.95)' :
+                          c.status === 'portal' ? 'rgba(0,229,255,0.95)' :
+                          c.status === 'highway' ? 'rgba(186,104,200,0.9)' :
+                          c.status === 'ancient' ? 'rgba(56,189,248,0.95)' :
+                          c.status === 'ai_trail' ? 'rgba(236,72,153,0.92)' :
+                          c.status === 'explored' ? 'rgba(71,85,105,0.4)' :
+                          c.status === 'new' ? 'rgba(244,67,54,0.45)' : 'rgba(0,230,118,0.9)';
+          ctx.fillRect(sx, sy, sz, sz);
+        }
+      }
+
+      if (link8x && (currentDim === 0 || currentDim === 1)) {
+        const otherDim = currentDim === 0 ? 1 : 0;
+        const mult = currentDim === 0 ? 8 : 0.125;
+        const lsz = Math.max(2, sz * mult);
+        for (const c of chunks.values()) {
+          if (c.dim !== otherDim) continue;
+          const sx = hw + (c.cx * mult - cam.cx) * scale, sy = hh + (c.cz * mult - cam.cz) * scale;
+          if (sx < -lsz || sy < -lsz || sx > canvas.width || sy > canvas.height) continue;
+          ctx.fillStyle = (c.status === 'stash' || c.status === 'portal') ? 'rgba(255, 215, 0, 0.7)' : 'rgba(255, 152, 0, 0.32)';
+          ctx.fillRect(sx, sy, lsz, lsz);
+        }
+      }
+
+      for (const w of waypoints) {
+        if (w.dim !== currentDim) continue;
+        const wx = hw + (w.x / 16 - cam.cx) * scale, wy = hh + (w.z / 16 - cam.cz) * scale;
+        ctx.fillStyle = '#ffeb3b'; ctx.beginPath(); ctx.arc(wx, wy, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.font = 'bold 11px sans-serif'; ctx.fillText(w.name, wx + 7, wy + 4);
+      }
+      if (player.live && player.dim === currentDim) {
+        const px = hw + (player.x / 16 - cam.cx) * scale, pz = hh + (player.z / 16 - cam.cz) * scale;
+        const rad = (player.yaw + 90) * Math.PI / 180;
+        ctx.save(); ctx.translate(px, pz); ctx.rotate(rad);
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.moveTo(7, 0); ctx.lineTo(-5, -5); ctx.lineTo(-2, 0); ctx.lineTo(-5, 5); ctx.closePath(); ctx.fill();
+        ctx.restore();
+      }
+      if (selected) {
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+        ctx.strokeRect(hw + (selected.cx - cam.cx) * scale, hh + (selected.cz - cam.cz) * scale, Math.max(4, sz), Math.max(4, sz));
+      }
+    }, 80);
+  </script>
+</body>
+</html>
