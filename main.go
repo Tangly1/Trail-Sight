@@ -7,8 +7,6 @@ import (
     "io/fs"
     "net/http"
     "os"
-    "os/exec"
-    "runtime"
     "strconv"
     "strings"
 )
@@ -89,9 +87,7 @@ func main() {
         _, _ = w.Write([]byte(EditChunks(dataDir, d, cx, cz, rad, q.Get("action"))))
     })
 
-    if runtime.GOOS == "windows" {
-        _ = exec.Command("rundll32", "url.dll,FileProtocolHandler", "http://127.0.0.1:8081/map_viewer.html").Start()
-    }
+    go launchFloatingUI()
     if err := http.ListenAndServe("127.0.0.1:8081", mux); err != nil {
         fmt.Println("HTTP err:", err)
     }
