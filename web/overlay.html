@@ -45,6 +45,13 @@
     <button id="zin">+</button>
   </div>
   <script>
+if(!window.Bridge){
+  let _st='{}';
+  setInterval(()=>fetch('/api/ai-stats').then(r=>r.text()).then(t=>_st=t).catch(()=>{}),2000);
+  window.Bridge={setAITrainMode:m=>fetch('/api/ai-mode?mode='+m).catch(()=>{}),getAIStats:()=>_st,toggleMin:()=>{},toggleExp:()=>window.open('/map_viewer.html','_blank'),dragBy:()=>{}};
+}
+</script>
+<script>
     const canvas = document.getElementById('map');
     const ctx = canvas.getContext('2d');
     const chunks = new Map();

@@ -51,6 +51,11 @@
     <button class="zbtn" id="zin">+</button>
   </div>
   <script>
+if(!window.Android){
+  window.Android={copyText:t=>navigator.clipboard&&navigator.clipboard.writeText(t).catch(()=>{}),editChunks:(d,cx,cz,rad,act)=>fetch(`/api/edit?dim=${d}&cx=${cx}&cz=${cz}&rad=${rad}&action=${act}`).catch(()=>{}),saveWaypoint:()=>fetch('/api/waypoints').then(r=>r.text()).catch(()=>'[]')};
+}
+</script>
+<script>
     const canvas = document.getElementById('map');
     const ctx = canvas.getContext('2d');
     const chunks = new Map();
