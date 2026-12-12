@@ -154,7 +154,7 @@ func runAll(ctx context.Context, targetAddr, filesDir string, tunFd int, cb Call
 
     ts := loadOrAuthenticate(filesDir, cb)
 
-    listener, err := minecraft.Listen("nethernet", "127.0.0.1:19132")
+    listener, err := minecraft.Listen("raknet", "127.0.0.1:19132")
     if err != nil {
         cb.OnStatus("Listen error: " + err.Error())
         Stop()

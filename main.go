@@ -17,13 +17,13 @@ var webFS embed.FS
 type consoleCB struct{}
 
 func (consoleCB) OnStatus(msg string) {
-    fmt.Println("[TrailSight]", msg)
+    fmt.Fprintln(os.Stderr, "[TrailSight]", msg)
 }
 func (consoleCB) OnAuthCode(url, code string) {
-    fmt.Printf("\n=== Xbox Sign-In ===\nOpen: %s\nCode: %s\n====================\n\n", url, code)
+    fmt.Fprintf(os.Stderr, "\n=== Xbox Sign-In ===\nOpen: %s\nCode: %s\n====================\n\n", url, code)
 }
 func (consoleCB) OnAlert(msg string) {
-    fmt.Println("[ALERT]", msg)
+    fmt.Fprintln(os.Stderr, "[ALERT]", msg)
 }
 
 func main() {
