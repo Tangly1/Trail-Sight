@@ -4,7 +4,7 @@ go 1.27.3
 
 require (
 	github.com/gorilla/websocket v1.5.3
-	github.com/sandertv/gophertunnel v1.63.0
+	github.com/sandertv/gophertunnel v1.49.1
 	golang.org/x/oauth2 v0.38.0
 )
 

@@ -1,7 +1,7 @@
 name: Build TrailSight PC
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, v1.21.101 ]
   workflow_dispatch:
 jobs:
   build:

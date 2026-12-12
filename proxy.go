@@ -191,7 +191,7 @@ func runAll(ctx context.Context, targetAddr, filesDir string, tunFd int, cb Call
         _ = listener.Close()
     }()
 
-    cb.OnStatus("TrailSight PC ready! Connect Minecraft to 127.0.0.1:19132 -> " + targetAddr + " in Apollon.")
+    cb.OnStatus("TrailSight PC ready! Connect Minecraft to 127.0.0.1:19132 -> " + targetAddr + " in Minecraft Bedrock.")
 
     for {
         c, err := listener.Accept()
@@ -218,9 +218,9 @@ func handleSession(ctx context.Context, clientConn *minecraft.Conn, targetAddr s
         TokenSource: ts,
         ClientData:  clientConn.ClientData(),
     }
-    serverConn, err := dialer.Dial("nethernet", "http://"+targetAddr)
+    serverConn, err := dialer.Dial("raknet", "http://"+targetAddr)
     if err != nil {
-        serverConn, err = dialer.Dial("nethernet", targetAddr)
+        serverConn, err = dialer.Dial("raknet", targetAddr)
     }
     if err != nil {
         serverConn, err = dialer.Dial("raknet", targetAddr)
