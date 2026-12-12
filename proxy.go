@@ -340,7 +340,7 @@ func handleSession(ctx context.Context, clientConn *minecraft.Conn, targetAddr s
         markChunkSpecial(dim, cx, cz, "ancient", now)
                 }
                 if e.Result == 1 {
-                    if payload, ok := e.RawPayload(); ok && len(payload) > 8 {
+                    if payload, ok := e.RawPayload; ok && len(payload) > 8 {
                         sy := p.Position.Y() + int32(e.Offset[1])
                         if payload[0] == 9 { sy = int32(int8(payload[2])) }
                         if sy == 4 {
@@ -352,7 +352,7 @@ func handleSession(ctx context.Context, clientConn *minecraft.Conn, targetAddr s
                     }
                 }
                 if dim == 0 && e.Result == 1 {
-                    if payload, ok := e.RawPayload(); ok && len(payload) > 8 {
+                    if payload, ok := e.RawPayload; ok && len(payload) > 8 {
                         if payload[0] == 9 {
                             subY = int32(int8(payload[2]))
                         }
@@ -369,7 +369,7 @@ func handleSession(ctx context.Context, clientConn *minecraft.Conn, targetAddr s
                         }
                     }
                 }
-                if payload, ok := e.RawPayload(); ok && len(payload) > 4 {
+                if payload, ok := e.RawPayload; ok && len(payload) > 4 {
                     ids := extractSubChunkPalette(payload)
                     if len(ids) > 0 {
                         mu.Lock()
