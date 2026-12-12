@@ -45,6 +45,13 @@ func main() {
     fmt.Println("Map UI:        http://127.0.0.1:8081/")
     fmt.Println("Overlay UI:    http://127.0.0.1:8081/overlay.html")
     fmt.Println("")
+    fmt.Println("Quick Setup:")
+    fmt.Println("  1) First time only, run in PowerShell (Admin):")
+    fmt.Println("     CheckNetIsolation LoopbackExempt -a -n=\"Microsoft.MinecraftUWP_8wekyb3d8bbwe\"")
+    fmt.Println("  2) Sign in via the official microsoft.com/link code below.")
+    fmt.Println("     (Token stays strictly local in ./data/xbox_token.json)")
+    fmt.Println("  3) In Minecraft Bedrock, add server 127.0.0.1 port 19132 and join.")
+    fmt.Println("")
 
     ctx := context.Background()
     go runAll(ctx, target, dataDir, 0, consoleCB{})
